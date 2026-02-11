@@ -1,0 +1,19 @@
+# Frontend Dockerfile for QA Docker environment
+# CUSTOMIZE: Change the base image and commands to match your frontend stack.
+
+FROM node:20-alpine
+
+WORKDIR /app
+
+# Copy package files and install dependencies
+COPY package.json package-lock.json* pnpm-lock.yaml* yarn.lock* ./
+RUN npm install
+
+# Copy source code
+COPY . .
+
+# Expose dev server port
+EXPOSE 8080
+
+# Start dev server
+CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "8080"]

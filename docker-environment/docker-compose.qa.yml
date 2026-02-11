@@ -1,0 +1,105 @@
+# Docker Compose configuration for QA testing environment
+# This spins up the full stack in containers so QA can test without
+# installing anything locally (pair with ngrok for remote access).
+#
+# Usage:
+#   docker compose -f docker-compose.qa.yml up --build -d
+#   docker compose -f docker-compose.qa.yml down
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: qa_db
+    environment:
+      POSTGRES_DB: app_db
+      POSTGRES_USER: app_user
+      POSTGRES_PASSWORD: localdev123
+    volumes:
+      - qa_postgres_data:/var/lib/postgresql/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app_user -d app_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:6
+    container_name: qa_redis
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: qa_backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ../backend:/app
+      - ./backend.env:/app/.env:ro
+    # CUSTOMIZE: Replace with your backend's install + start commands
+    command: >
+      sh -c "npm install &&
+             npm run migrate &&
+             npm start"
+    restart: unless-stopped
+
+  # Optional: background task worker
+  # Uncomment if your app uses async task processing (e.g. Celery, BullMQ, Sidekiq).
+  #
+  # worker:
+  #   build:
+  #     context: ../backend
+  #     dockerfile: Dockerfile
+  #   container_name: qa_worker
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #     redis:
+  #       condition: service_healthy
+  #     backend:
+  #       condition: service_started
+  #   volumes:
+  #     - ../backend:/app
+  #     - ./backend.env:/app/.env:ro
+  #   command: npm run worker
+  #   restart: unless-stopped
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: ../docker-environment/Dockerfile.frontend
+    container_name: qa_frontend
+    volumes:
+      - ../frontend:/app
+      - ./frontend.env:/app/.env:ro
+      # CUSTOMIZE: Mount any Docker-specific config overrides
+      # - ./vite.docker.config.ts:/app/vite.docker.config.ts:ro
+      - /app/node_modules
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:alpine
+    container_name: qa_nginx
+    ports:
+      - "3000:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - backend
+      - frontend
+    restart: unless-stopped
+
+volumes:
+  qa_postgres_data:
